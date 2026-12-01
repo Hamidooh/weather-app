@@ -13,7 +13,7 @@
       0: ["Clear sky", "☀️"], 1: ["Mainly clear", "🌤️"], 2: ["Partly cloudy", "⛅"], 3: ["Overcast", "☁️"],
       45: ["Foggy", "🌫️"], 48: ["Rime fog", "🌫️"], 51: ["Light drizzle", "🌦️"], 53: ["Drizzle", "🌦️"],
       55: ["Heavy drizzle", "🌧️"], 61: ["Light rain", "🌦️"], 63: ["Rain", "🌧️"], 65: ["Heavy rain", "🌧️"],
-      71: ["Light snow", "🌨️"], 73: ["Snow", "❄️"], 75: ["Heavy snow", "❄️"], 80: ["Rain showers", "🌦️"],
+      71: ["Light snow", "🌨️"], 73: ["Snow", "❄️"], 75: ["Heavy snow", "🌨️"], 80: ["Rain showers", "🌦️"],
       81: ["Rain showers", "🌧️"], 82: ["Heavy showers", "⛈️"], 95: ["Thunderstorm", "⛈️"], 96: ["Hail storm", "⛈️"], 99: ["Hail storm", "⛈️"]
     };
     const $ = (id) => document.getElementById(id);
@@ -60,8 +60,10 @@
     }
 
     function isRunningStandalone() {
-      return window.matchMedia("(display-mode: standalone)").matches ||
-        window.navigator.standalone === true;
+      const standaloneMode = window.matchMedia("(display-mode: standalone)").matches;
+      const fullscreenMode = window.matchMedia("(display-mode: fullscreen)").matches;
+      const minimalUiMode = window.matchMedia("(display-mode: minimal-ui)").matches;
+      return standaloneMode || fullscreenMode || minimalUiMode || window.navigator.standalone === true;
     }
 
     function hasBeenInstalled() {
@@ -82,14 +84,21 @@
     }
 
     function hideInstallButton() {
-      $("installButton").hidden = true;
-      $("installButton").disabled = false;
+      const button = $("installButton");
+      if (!button) return;
+      button.hidden = true;
+      button.style.display = "none";
+      button.disabled = false;
+      button.setAttribute("aria-hidden", "true");
     }
 
     function showInstallGuidance() {
       $("message").textContent = "Use your browser menu and choose Install app or Add to Home screen.";
       $("message").className = "message";
     }
+
+    // Hide synchronously before any install prompt event can display the button.
+    if (hasBeenInstalled()) hideInstallButton();
 
     window.addEventListener("beforeinstallprompt", (event) => {
       event.preventDefault();
@@ -99,12 +108,12 @@
         return;
       }
       deferredInstallPrompt = event;
-      if (!hasBeenInstalled()) {
-        $("installButton").hidden = false;
-      }
+      $("installButton").hidden = false;
+      $("installButton").style.display = "";
+      $("installButton").removeAttribute("aria-hidden");
     });
 
-    $("installButton").addEventListener("click", async () => {
+    $("installButton")?.addEventListener("click", async () => {
       if (installPromptInProgress) return;
       if (!deferredInstallPrompt) {
         showInstallGuidance();
@@ -121,6 +130,7 @@
         const choice = await promptEvent.userChoice;
         if (choice?.outcome === "accepted") {
           rememberInstallation();
+          hideInstallButton();
         } else if (choice?.outcome === "dismissed") {
           $("message").textContent = "Installation was cancelled. You can try again from the browser menu.";
           $("message").className = "message";
@@ -140,9 +150,16 @@
       hideInstallButton();
     });
 
-    if (hasBeenInstalled()) {
-      hideInstallButton();
-    }
+    const installMediaQueries = [
+      window.matchMedia("(display-mode: standalone)"),
+      window.matchMedia("(display-mode: fullscreen)"),
+      window.matchMedia("(display-mode: minimal-ui)")
+    ];
+    installMediaQueries.forEach((mediaQuery) => {
+      mediaQuery.addEventListener?.("change", (event) => {
+        if (event.matches || isRunningStandalone()) hideInstallButton();
+      });
+    });
 
     if ("serviceWorker" in navigator) {
       const registerServiceWorker = () => {
@@ -161,7 +178,7 @@
       return value
         .toLowerCase()
         .normalize("NFKD")
-        .replace(/[^\w\s]/g, " ")
+        .replace([^\w\s]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
     }
@@ -170,31 +187,21 @@
       const requested = normalizeLocationText(query);
       return results
         .map((place, index) => {
-          const names = [
-            place.name,
-            place.admin1,
-            place.admin2,
-            place.admin3,
-            place.admin4
-          ].filter(Boolean).map(normalizeLocationText);
+          const names = [place.name, place.admin1, place.admin2, place.admin3, place.admin4]
+            .filter(Boolean).map(normalizeLocationText);
           let score = 0;
-
           if (names.includes(requested)) score += 100;
           if (names.some((name) => name.startsWith(requested))) score += 35;
           if (names.some((name) => name.includes(requested))) score += 20;
           if (place.feature_code?.startsWith("PPL")) score += 10;
-
           return { place, score, index };
         })
         .sort((a, b) => b.score - a.score || a.index - b.index)[0]?.place;
     }
 
     function formatPlaceName(place) {
-      return [
-        place.name,
-        place.admin1 && place.admin1 !== place.name ? place.admin1 : "",
-        place.country
-      ].filter(Boolean).join(", ");
+      return [place.name, place.admin1 && place.admin1 !== place.name ? place.admin1 : "", place.country]
+        .filter(Boolean).join(", ");
     }
 
     function chooseBestAddress(results, query) {
@@ -204,16 +211,8 @@
         .map((place, index) => {
           const address = place.address || {};
           const searchable = normalizeLocationText([
-            place.display_name,
-            place.name,
-            address.amenity,
-            address.building,
-            address.road,
-            address.neighbourhood,
-            address.suburb,
-            address.town,
-            address.city,
-            address.county
+            place.display_name, place.name, address.amenity, address.building, address.road,
+            address.neighbourhood, address.suburb, address.town, address.city, address.county
           ].filter(Boolean).join(" "));
           const exact = normalizeLocationText(place.display_name) === requested;
           const matchedWords = queryWords.filter((word) => searchable.includes(word)).length;
@@ -224,45 +223,29 @@
 
     function formatAddressPlace(place) {
       const address = place.address || {};
-      return [
-        place.name || address.neighbourhood || address.suburb || address.town || address.city,
-        address.suburb || address.town || address.city,
-        address.country
-      ].filter((value, index, values) => value && values.indexOf(value) === index).join(", ");
+      return [place.name || address.neighbourhood || address.suburb || address.town || address.city,
+        address.suburb || address.town || address.city, address.country]
+        .filter((value, index, values) => value && values.indexOf(value) === index).join(", ");
     }
 
     async function findLocation(query) {
-      const addressResponse = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=10&q=${encodeURIComponent(query)}`
-      );
+      const addressResponse = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=10&q=${encodeURIComponent(query)}`);
       if (addressResponse.ok) {
         const addresses = await addressResponse.json();
         if (addresses.length) {
           const place = chooseBestAddress(addresses, query);
-          return {
-            latitude: Number(place.lat),
-            longitude: Number(place.lon),
-            name: place.name || query,
-            country: place.address?.country || "",
-            label: formatAddressPlace(place) || place.display_name
-          };
+          return { latitude: Number(place.lat), longitude: Number(place.lon), name: place.name || query,
+            country: place.address?.country || "", label: formatAddressPlace(place) || place.display_name };
         }
       }
 
-      const openMeteoResponse = await fetch(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=10&language=en&format=json`
-      );
+      const openMeteoResponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=10&language=en&format=json`);
       if (!openMeteoResponse.ok) throw new Error("Location search failed");
       const openMeteo = await openMeteoResponse.json();
       if (!openMeteo.results?.length) throw new Error("Location not found");
       const place = chooseBestPlace(openMeteo.results, query);
-      return {
-        latitude: place.latitude,
-        longitude: place.longitude,
-        name: place.name,
-        country: place.country,
-        label: formatPlaceName(place)
-      };
+      return { latitude: place.latitude, longitude: place.longitude, name: place.name,
+        country: place.country, label: formatPlaceName(place) };
     }
 
     function render(data, isFallback = false) {
@@ -280,7 +263,7 @@
       $("statusDot").classList.toggle("offline", isFallback);
       $("forecast").innerHTML = data.daily.time.slice(0, 5).map((date, i) => {
         const dayInfo = codeInfo[data.daily.weather_code[i]] || ["Variable", "🌤️"];
-        return `<article class="day"><div class="day-name">${formatDay(date, i)}</div><div class="day-icon" aria-hidden="true">${dayInfo[1]}</div><div class="day-temp">${Math.round(data.daily.temperature_2m_max[i])}°<span class="day-low">${Math.round(data.daily.temperature_2m_min[i])}°</span></div></article>`;
+        return `<article class="day"><div class="day-name">${formatDay(date, i)}</div><div class="day-icon" aria-hidden="true">${dayInfo[1]}</div><div class="day-temp">${Math.round(data.daily.temperature_2m_max[i])}° <span>${Math.round(data.daily.temperature_2m_min[i])}°</span></div></article>`;
       }).join("");
     }
 
@@ -288,7 +271,7 @@
       $("message").textContent = "";
       $("message").className = "message";
       try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
         const response = await fetch(url);
         if (!response.ok) throw new Error("Forecast failed");
         const forecast = await response.json();
@@ -305,15 +288,8 @@
     async function loadWeather(city) {
       try {
         const place = await findLocation(city);
-        const loaded = await loadForecast(
-          place.latitude,
-          place.longitude,
-          place.name,
-          place.country
-        );
-        if (loaded) {
-          $("locationText").textContent = place.label;
-        }
+        const loaded = await loadForecast(place.latitude, place.longitude, place.name, place.country);
+        if (loaded) $("locationText").textContent = place.label;
         if (loaded) saveRecentCity(city);
       } catch (error) {
         render(fallback, true);
@@ -327,7 +303,6 @@
         loadWeather("Tokyo");
         return;
       }
-
       navigator.geolocation.getCurrentPosition(
         async ({ coords }) => {
           saveRecentLocation(coords.latitude, coords.longitude);
@@ -340,7 +315,7 @@
     }
 
     $("searchForm").addEventListener("submit", (event) => {
-      event.preventDefault();
+      event.preventEvent();
       const city = $("cityInput").value.trim();
       if (city) loadWeather(city);
     });
